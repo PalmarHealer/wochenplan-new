@@ -9,8 +9,16 @@
         id="page-content"
         x-data="mount()"
         x-init="init()"
-        class="bg-gray-50 text-gray-950 dark:bg-gray-950 dark:text-white"
-        wire:poll.2000ms="checkForUpdate">
+        class="bg-gray-50 text-gray-950 dark:bg-gray-950 dark:text-white">
+
+        @php
+            // Look-ups built once per render instead of searching every lesson for every cell.
+            $lessonsBySlot = [];
+            foreach ($lessons as $entry) {
+                $lessonsBySlot[$entry['room'].'|'.$entry['lesson_time']] ??= $entry;
+            }
+            $absentIds = array_flip(array_column($absences, 'id'));
+        @endphp
 
         <div
             class="mb-2 gap-2 flex z-10"
@@ -86,9 +94,7 @@
                         @foreach ($row as $cell)
                             @if (!isset($cell['hidden']))
                                 @php
-                                    $lesson = collect($lessons)->first(function ($lesson) use ($cell) {
-                                        return $lesson['room'] == $cell['room'] && $lesson['lesson_time'] == $cell['time'];
-                                    });
+                                    $lesson = $lessonsBySlot[($cell['room'] ?? '').'|'.($cell['time'] ?? '')] ?? null;
                                     $canCreateHere = ! isset($lesson) && ! empty($cell['room']) && ! empty($cell['time'])
                                         && ($canCreateLesson || $canCreateRecurring);
                                 @endphp
@@ -145,15 +151,14 @@
                                             <s>{!! $lesson['description'] ?? '' !!}</s>
                                         @else
                                             @php
-                                                $absentUserIds = $lesson['absent_user_ids'] ?? [];
                                                 $allUsersAbsent = !empty($lesson['assigned_users']) &&
-                                                    count(array_intersect(array_keys($lesson['assigned_users']), $absentUserIds)) === count($lesson['assigned_users']);
+                                                    count(array_intersect_key($lesson['assigned_users'], $absentIds)) === count($lesson['assigned_users']);
                                             @endphp
 
                                             <small>
                                                 @foreach($lesson['assigned_users'] as $userId => $userName)
                                                     @php
-                                                        $isAbsent = collect($absences)->contains('id', $userId);
+                                                        $isAbsent = isset($absentIds[$userId]);
                                                     @endphp
                                                     @if($isAbsent)<s>@endif{{ $userName }}@if($isAbsent)</s>@endif@if(!$loop->last), @endif
                                                 @endforeach
@@ -168,7 +173,7 @@
                                             @endif
                                         @endif
                                     @else
-                                        {!! $this->replacePlaceholders($cell['displayName'] ?? '', $this->day) !!}
+                                        {!! $this->replacePlaceholders($cell['displayName'] ?? '') !!}
                                     @endif
                                 </td>
 
@@ -252,10 +257,41 @@
                     templateUrl: null,
                     templateId: null,
                 },
+                updateTimer: null,
+                checkingForUpdate: false,
                 init() {
                     document.addEventListener('fullscreenchange', () => {
                         this.isFullscreen = !!document.fullscreenElement;
                     });
+                    this.updateTimer = setInterval(() => this.checkForUpdate(), 5000);
+                },
+                destroy() {
+                    clearInterval(this.updateTimer);
+                },
+                // Polls a tiny JSON endpoint and only re-renders the day through Livewire when
+                // something changed, so clicks never queue behind a full-page poll request.
+                async checkForUpdate() {
+                    if (this.checkingForUpdate || document.hidden) return;
+                    // Don't re-render under an open edit/create modal; we catch up once it closes.
+                    if ((this.$wire.mountedActions ?? []).length > 0) return;
+
+                    this.checkingForUpdate = true;
+                    try {
+                        const response = await fetch(@js(route('day.last-seen')), {
+                            headers: { Accept: 'application/json' },
+                            credentials: 'same-origin',
+                        });
+                        if (!response.ok) return;
+                        const { current } = await response.json();
+                        const loaded = this.$wire.lastSeenLoadedAt;
+                        if (current && (!loaded || current > loaded)) {
+                            await this.$wire.checkForUpdate();
+                        }
+                    } catch (e) {
+                        // Network hiccup: try again on the next tick.
+                    } finally {
+                        this.checkingForUpdate = false;
+                    }
                 },
                 toggleFullscreen() {
                     const el = document.getElementById('page-content');

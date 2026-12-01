@@ -71,6 +71,8 @@ class Day extends Page
 
     public function mount(): void
     {
+        $this->placeholderContext = null;
+
         $this->lastSeenLoadedAt = app(LastSeenService::class)->current();
 
         $rawDay = $this->figureOutDay();
@@ -84,7 +86,15 @@ class Day extends Page
         $layoutService = app(LayoutService::class);
         $layout = $layoutService->getLayoutWithModelForDate($this->day);
 
-        $this->dayLayout = $layout['data'];
+        // Keep only the cell keys the view reads, without nulls, to slim down the Livewire snapshot.
+        $cellKeys = array_flip(['displayName', 'alignment', 'color', 'room', 'time', 'colspan', 'rowspan', 'hidden']);
+        $this->dayLayout = array_map(
+            fn ($row) => array_map(
+                fn ($cell) => array_filter(array_intersect_key((array) $cell, $cellKeys), fn ($value) => $value !== null),
+                (array) $row,
+            ),
+            $layout['data'] ?? [],
+        );
         $this->textSize = $layout['model']?->text_size ?? 100.0;
 
         $this->colors = Color::all()->pluck('color', 'id')->toArray();
@@ -96,8 +106,16 @@ class Day extends Page
 
         $resolvedLessons = app(DayLessonService::class)->lessonsForDate($rawDay)
             ->map(function (Lesson|LessonTemplate $lesson) use ($user) {
-                $array = $lesson->toArray();
-                $array['assigned_users'] = $lesson->assignedUsers->pluck('display_name', 'id')->toArray();
+                // Only what the view needs: this array travels in the Livewire snapshot on every request.
+                $array = [
+                    'room' => $lesson->room,
+                    'lesson_time' => $lesson->lesson_time,
+                    'name' => $lesson->name,
+                    'description' => $lesson->description,
+                    'color' => $lesson->color,
+                    'disabled' => (bool) $lesson->disabled,
+                    'assigned_users' => $lesson->assignedUsers->pluck('display_name', 'id')->toArray(),
+                ];
                 $isAssigned = $lesson->assignedUsers->contains('id', $user->id);
 
                 if ($lesson instanceof LessonTemplate) {
@@ -131,17 +149,7 @@ class Day extends Page
 
         usort($this->absences, fn ($a, $b) => $b['id'] <=> $a['id']);
 
-        // Extract absent user IDs for checking in blade template
-        $absentUserIds = array_column($this->absences, 'id');
-
-        $merged = $resolvedLessons;
-
-        // Add absent user IDs to each lesson
-        $this->lessons = $merged->map(function ($lesson) use ($absentUserIds) {
-            $lesson['absent_user_ids'] = $absentUserIds;
-
-            return $lesson;
-        })->values()->toArray();
+        $this->lessons = $resolvedLessons->values()->toArray();
 
         if (! env('DAY_VIEW_DISPLAY_ALL_ABSENCE_NOTES')) {
             $allUserIds = [];
@@ -159,26 +167,33 @@ class Day extends Page
         }
     }
 
+    /**
+     * Placeholder values, built once per request instead of once per layout cell.
+     */
+    private ?array $placeholderContext = null;
+
     public function replacePlaceholders(string $text): string
     {
-        $dayName = $this->figureOutDay()->translatedFormat('D');
-        $dayFull = $this->figureOutDay()->translatedFormat('d.m.Y');
-
-        $absences = '';
-
-        foreach ($this->absences as $key => $absence) {
-            $absences .= $absence['display_name'].($key === array_key_last($this->absences) ? '' : ', ');
+        if (! str_contains($text, '%')) {
+            return $text;
         }
 
-        $context = [
-            'mittagessen' => $this->lunch,
-            'abwesenheit' => $absences,
-            'tag' => str_replace('.', '', $dayName).' '.$dayFull,
-        ];
+        $context = $this->placeholderContext ??= $this->buildPlaceholderContext();
 
         return preg_replace_callback('/%([a-zA-Z0-9_]+)%/', function ($matches) use ($context) {
             return $context[$matches[1]] ?? $matches[0];
         }, $text);
+    }
+
+    private function buildPlaceholderContext(): array
+    {
+        $day = $this->figureOutDay();
+
+        return [
+            'mittagessen' => $this->lunch,
+            'abwesenheit' => implode(', ', array_column($this->absences, 'display_name')),
+            'tag' => str_replace('.', '', $day->translatedFormat('D')).' '.$day->translatedFormat('d.m.Y'),
+        ];
     }
 
     public function changeDay(int $offset): void
