@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\LunchController;
+use App\Services\LastSeenService;
 use Illuminate\Support\Facades\Route;
 
 // Redirect root to dashboard
@@ -15,7 +16,7 @@ Route::post('/lunch/clear', [LunchController::class, 'clear'])
 
 // Cheap change check for the day view, polled from the browser instead of a full Livewire round trip
 Route::get('/day/last-seen', fn () => response()->json([
-    'current' => app(\App\Services\LastSeenService::class)->current(),
+    'current' => app(LastSeenService::class)->current(),
 ]))
     ->name('day.last-seen')
     ->middleware(['auth']);
