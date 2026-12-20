@@ -7,6 +7,11 @@ on:
         description: 'Version number (e.g., 0, 1, 2, etc.)'
         required: true
         type: string
+      no_cache:
+        description: 'Build without layer cache (picks up new Alpine packages, e.g. security fixes)'
+        required: false
+        type: boolean
+        default: false
 
 # This workflow builds the Docker image and publishes it to GitHub Container Registry.
 # Version number is manually specified when triggering the workflow.
@@ -76,6 +81,8 @@ jobs:
           context: .
           file: ./Dockerfile
           platforms: linux/amd64
+          pull: true
+          no-cache: ${{ inputs.no_cache }}
           push: true
           tags: ${{ steps.vars.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
