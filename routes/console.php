@@ -24,8 +24,10 @@ Schedule::command('pdf:generate yesterday')
     ->onOneServer()
     ->appendOutputTo(storage_path('logs/schedule-pdf.log'));
 
-// On Mondays, also refresh Friday's PDF to cover weekend gap
-Schedule::command('pdf:generate last friday')
+// On Mondays, also refresh Friday's PDF to cover weekend gap.
+// The date goes in as a parameter: in the command string Laravel would split
+// "last friday" into two arguments ("Too many arguments").
+Schedule::command('pdf:generate', ['last friday'])
     ->mondays()
     ->at('01:02')
     ->withoutOverlapping(10)
